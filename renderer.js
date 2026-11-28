@@ -498,13 +498,14 @@ function updateProviderVisibility() {
 }
 
 const GROQ_PREFERRED_ORDER = [
+  'openai/gpt-oss-120b',
+  'qwen/qwen3.8-27b',
   'llama-3.3-70b-versatile',
   'meta-llama/llama-4-maverick-17b-128e-instruct',
   'meta-llama/llama-4-scout-17b-16e-instruct',
-  'openai/gpt-oss-120b',
   'qwen/qwen3-32b',
-  'llama-3.1-8b-instant',
-  'openai/gpt-oss-20b'
+  'openai/gpt-oss-20b',
+  'llama-3.1-8b-instant'
 ];
 
 async function fetchAvailableGroqChatModels(apiKey) {
@@ -775,25 +776,35 @@ async function streamGroq(userPrompt, systemInstruction, signal, onChunk, onFirs
     throw new Error('Configura tu Groq API Key gratuita en Ajustes (⚙).');
   }
 
-  const doRequest = (modelId) =>
-    fetch('https://api.groq.com/openai/v1/chat/completions', {
+  const doRequest = (modelId) => {
+    const payload = {
+      model: modelId,
+      temperature: Number(appConfig.temperature ?? 0.25),
+      max_completion_tokens: 900,
+      stream: true,
+      messages: [
+        { role: 'system', content: systemInstruction },
+        { role: 'user', content: userPrompt }
+      ]
+    };
+
+    // Disable or minimize reasoning tokens on Groq reasoning models so content streams in ~150ms
+    if (/qwen3/i.test(modelId)) {
+      payload.reasoning_effort = 'none';
+    } else if (/gpt-oss/i.test(modelId)) {
+      payload.reasoning_effort = 'low';
+    }
+
+    return fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`
       },
-      body: JSON.stringify({
-        model: modelId,
-        temperature: Number(appConfig.temperature ?? 0.25),
-        max_tokens: 360,
-        stream: true,
-        messages: [
-          { role: 'system', content: systemInstruction },
-          { role: 'user', content: userPrompt }
-        ]
-      }),
+      body: JSON.stringify(payload),
       signal
     });
+  };
 
   let model = appConfig.groqModel || 'llama-3.3-70b-versatile';
   let response = await doRequest(model);
@@ -850,6 +861,10 @@ async function streamGroq(userPrompt, systemInstruction, signal, onChunk, onFirs
         // Ignore partial JSON
       }
     }
+  }
+
+  if (!fullText.trim()) {
+    throw new Error(`El modelo ${model} no devolvió texto. Prueba otro modelo en Ajustes (⚙).`);
   }
 }
 
