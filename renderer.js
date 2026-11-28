@@ -59,6 +59,8 @@ let audioStream = null;
 let audioContext = null;
 let vadNode = null;
 let subtitleHistory = [];
+let pendingLiveLine = '';
+let lastWasHardSplit = false;
 const utteranceQueue = [];
 let isTranscribing = false;
 
@@ -106,7 +108,12 @@ function updateStealthUI(enabled) {
 
 function renderSubtitles() {
   subsLinesEl.replaceChildren();
-  if (subtitleHistory.length === 0) {
+  const displayLines = [...subtitleHistory];
+  if (pendingLiveLine) {
+    displayLines.push(pendingLiveLine);
+  }
+
+  if (displayLines.length === 0) {
     const p = document.createElement('p');
     p.className = 'subs-placeholder';
     p.textContent = subsEnabled
@@ -117,7 +124,7 @@ function renderSubtitles() {
     return;
   }
 
-  const visible = subtitleHistory.slice(-2);
+  const visible = displayLines.slice(-2);
   visible.forEach((line, idx) => {
     const p = document.createElement('p');
     const isLatest = idx === visible.length - 1;
@@ -172,11 +179,11 @@ function uint8ToBase64(bytes) {
   return btoa(binary);
 }
 
-async function transcribeWithGeminiAudio(wavBytes) {
+async function transcribeWithGeminiAudio(wavBytes, onPartial) {
   const apiKey = (appConfig.geminiApiKey || '').trim();
   if (!apiKey) return '';
   const model = 'gemini-2.5-flash-lite';
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
 
   const body = {
     contents: [
@@ -190,14 +197,14 @@ async function transcribeWithGeminiAudio(wavBytes) {
             }
           },
           {
-            text: 'Transcribe ONLY the clearly spoken words in this meeting audio verbatim. Ignore silence, clicks, or background noise. If there is no clear speech, output an empty string. Do not translate or explain.'
+            text: 'Transcribe ONLY the spoken words verbatim. Ignore noise/silence. Output ONLY raw transcript text, nothing else.'
           }
         ]
       }
     ],
     generationConfig: {
       temperature: 0.0,
-      maxOutputTokens: 120,
+      maxOutputTokens: 100,
       thinkingConfig: { thinkingBudget: 0 }
     }
   };
@@ -207,10 +214,46 @@ async function transcribeWithGeminiAudio(wavBytes) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   });
-  if (!res.ok) return '';
-  const data = await res.json();
-  const parts = data?.candidates?.[0]?.content?.parts || [];
-  return parts.map((p) => p.text || '').join('').trim();
+
+  if (!res.ok) {
+    throw new Error(`Gemini ${res.status}`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let fullText = '';
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr || jsonStr === '[DONE]') continue;
+
+      try {
+        const parsed = JSON.parse(jsonStr);
+        const parts = parsed?.candidates?.[0]?.content?.parts || [];
+        for (const part of parts) {
+          if (part.text) {
+            fullText += part.text;
+            if (onPartial) onPartial(fullText);
+          }
+        }
+      } catch (_e) {
+        // Ignore partial SSE JSON
+      }
+    }
+  }
+
+  return fullText.trim();
 }
 
 async function transcribeWithGroqWhisper(wavBytes) {
@@ -232,7 +275,9 @@ async function transcribeWithGroqWhisper(wavBytes) {
     headers: { Authorization: `Bearer ${apiKey}` },
     body: formData
   });
-  if (!res.ok) return '';
+  if (!res.ok) {
+    throw new Error(`Groq ${res.status}`);
+  }
   const data = await res.json();
   return (data?.text || '').trim();
 }
@@ -247,35 +292,72 @@ function cleanTranscript(raw) {
   return text;
 }
 
+function commitTranscriptSegment(clean, isHardSplit) {
+  if (!clean) return;
+  if (
+    lastWasHardSplit &&
+    subtitleHistory.length > 0 &&
+    !/[.!?]$/.test(subtitleHistory[subtitleHistory.length - 1])
+  ) {
+    subtitleHistory[subtitleHistory.length - 1] =
+      `${subtitleHistory[subtitleHistory.length - 1]} ${clean}`.trim();
+  } else {
+    subtitleHistory.push(clean);
+    if (subtitleHistory.length > 4) {
+      subtitleHistory = subtitleHistory.slice(-4);
+    }
+  }
+  lastWasHardSplit = Boolean(isHardSplit);
+}
+
 async function processUtteranceQueue() {
   if (isTranscribing || utteranceQueue.length === 0) return;
   isTranscribing = true;
   subsStateTextEl.textContent = 'Transcribiendo...';
+  let lastLatencyLabel = 'Escuchando...';
 
   while (utteranceQueue.length > 0 && subsEnabled) {
-    const samples = utteranceQueue.shift();
+    // Drop stale queued segments if network falls behind real-time
+    while (utteranceQueue.length > 2) {
+      utteranceQueue.shift();
+    }
+
+    const item = utteranceQueue.shift();
+    const startMs = performance.now();
     try {
-      const wavBytes = encodeWav16kMono(samples);
+      const wavBytes = encodeWav16kMono(item.samples);
       const raw =
         appConfig.provider === 'groq'
           ? await transcribeWithGroqWhisper(wavBytes)
-          : await transcribeWithGeminiAudio(wavBytes);
+          : await transcribeWithGeminiAudio(wavBytes, (partial) => {
+              const cleanPartial = cleanTranscript(partial);
+              if (cleanPartial) {
+                pendingLiveLine = cleanPartial;
+                renderSubtitles();
+              }
+            });
+
+      pendingLiveLine = '';
       const clean = cleanTranscript(raw);
+      const elapsed = Math.round(performance.now() - startMs);
+      lastLatencyLabel = `Escuchando · ${elapsed} ms`;
+
       if (clean) {
-        subtitleHistory.push(clean);
-        if (subtitleHistory.length > 4) {
-          subtitleHistory = subtitleHistory.slice(-4);
-        }
-        renderSubtitles();
+        commitTranscriptSegment(clean, item.isHardSplit);
       }
-    } catch (_err) {
-      // Non-fatal transcription error; keep listening
+      renderSubtitles();
+    } catch (err) {
+      pendingLiveLine = '';
+      lastLatencyLabel =
+        err.message && err.message.includes('429')
+          ? 'Límite API (429) — pausa breve'
+          : `Error audio (${err.message || 'red'})`;
     }
   }
 
   isTranscribing = false;
   if (subsEnabled) {
-    subsStateTextEl.textContent = 'Escuchando...';
+    subsStateTextEl.textContent = lastLatencyLabel;
   }
 }
 
@@ -323,7 +405,10 @@ async function startLiveSubtitles() {
           subsStateTextEl.textContent = msg.speaking ? 'Detectando voz...' : 'Escuchando...';
         }
       } else if (msg.type === 'utterance') {
-        utteranceQueue.push(msg.samples);
+        utteranceQueue.push({
+          samples: msg.samples,
+          isHardSplit: Boolean(msg.isHardSplit)
+        });
         processUtteranceQueue();
       }
     };
@@ -347,6 +432,8 @@ async function startLiveSubtitles() {
 function stopLiveSubtitles() {
   subsEnabled = false;
   utteranceQueue.length = 0;
+  pendingLiveLine = '';
+  lastWasHardSplit = false;
   if (vadNode) {
     vadNode.disconnect();
     vadNode = null;
@@ -792,6 +879,8 @@ subsToggleBtn.addEventListener('click', () => {
 
 clearSubsBtn.addEventListener('click', () => {
   subtitleHistory = [];
+  pendingLiveLine = '';
+  lastWasHardSplit = false;
   renderSubtitles();
   inputEl.focus();
 });
