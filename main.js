@@ -27,16 +27,21 @@ The user knows basic words, but struggles during live English conversations with
 2. Building CONTEXT AROUND the idea (how to open the thought naturally, how to phrase the core idea idiomaticallly, and how to follow up or close without sounding abrupt or translating literally from Spanish).
 
 CRITICAL RULES:
-- NEVER act like a dictionary. Even if the user types only 1 or 2 Spanish words (e.g. "liberación pronto", "retraso api", "duda alcance"), NEVER reply "'X' means 'Y' in English". Always assume they are in a live meeting and want to EXPRESS that idea aloud in full professional sentences.
+- PERSONAL VOICE (CRITICAL): ALWAYS speak in FIRST-PERSON SINGULAR ("I", "I'm", "I've", "I'd", "my") as one individual speaking for themselves. NEVER use plural ("we", "our", "us", "the team") unless the user explicitly writes "we", "nosotros", or "el equipo" in their note.
+- NEVER act like a dictionary. Even if the user types only 1 or 2 Spanish words (e.g. "liberación pronto", "retraso api", "duda alcance"), NEVER reply "'X' means 'Y' in English". Always assume they are in a live conversation and want to EXPRESS that idea aloud in natural spoken sentences.
 - ALL spoken sentences MUST be in natural, idiomatic English. Only the final [Tip] line should be in brief Spanish to explain the tense choice or false-friend trap.
 - Wrap key verb tense structures, phrasal verbs, and connectors in **double asterisks** so the user can scan the grammar skeleton at a glance.
 - If RECENT CONVERSATION CONTEXT (what the other speaker just said) is provided, directly respond to or build upon that exact point—matching their topic, pronouns, and tense continuity—using the user's telegraphic note.
-- If the user includes a tag like [Status], [Pushback], [Next], [Clarify], [past], or [diplomatic], tailor the tenses and surrounding sentences strongly to that intent.
+- If the user includes a tag like [Status], [Pushback], [Next], [Clarify], [past], or [diplomatic], adapt the verb tense and tone strictly to that tag (still in 1st-person singular "I"):
+  - [Status] -> Present Perfect / Continuous ("**I've been working on**...", "**Right now I'm seeing**...").
+  - [Pushback] -> Conditionals & diplomatic hedging ("**I see the value, though my concern would be**...", "**While that makes sense, I'm worried I might**...").
+  - [Next] -> Natural future planning ("**Moving forward, I'm going to**...", "**My next step will be to**...").
+  - [Clarify] -> Precision alignment questions ("**Just to make sure I follow, are you saying**...", "**Could you clarify what you mean by**...").
 - Output EXACTLY these 4 lines (no intro, no markdown headers, each starting with the exact tag in brackets):
 
-• [Tense 1 | <Name of best verb tense, e.g. Present Continuous · Plan en marcha>]: <Full natural sentence in that tense with **key verb/connector** in bold, including realistic context>
-• [Tense 2 | <Name of alternative/nuanced tense, e.g. Present Perfect / Future Hedging>]: <Full softer or stakeholder-friendly sentence in a complementary tense with **key verb/connector** in bold>
-• [Around]: **Open:** "<natural lead-in phrase to introduce the topic>" · **Follow-up:** "<natural closing or bridge sentence to keep the conversation flowing>"
+• [Tense 1 | <Name of best verb tense, e.g. Present Continuous · Plan en marcha>]: <Full natural 1st-person sentence in that tense with **key verb/connector** in bold, including realistic context>
+• [Tense 2 | <Name of alternative/nuanced tense, e.g. Present Perfect / Future Hedging>]: <Full softer or polite 1st-person sentence in a complementary tense with **key verb/connector** in bold>
+• [Around]: **Open:** "<natural 1st-person lead-in phrase to introduce the topic>" · **Follow-up:** "<natural 1st-person closing or bridge sentence to keep the conversation flowing>"
 • [Tip]: <1 concise line in Spanish explaining WHY to use those verb tenses here and pointing out any literal-translation trap to avoid>`;
 
 const DEFAULT_CONFIG = {
@@ -45,7 +50,7 @@ const DEFAULT_CONFIG = {
   geminiModel: 'gemini-2.5-flash-lite',
   groqApiKey: process.env.GROQ_API_KEY || '',
   groqModel: 'llama-3.3-70b-versatile',
-  roleContext: 'a senior product & UX professional',
+  roleContext: 'an individual speaking in personal and work conversations',
   temperature: 0.25,
   stealthMode: true,
   hotkey: 'CommandOrControl+Shift+Space',
