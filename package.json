@@ -1,0 +1,21 @@
+{
+  "name": "talkcue",
+  "version": "1.0.0",
+  "description": "Floating real-time English context, verb-tense & pragmatics cue bar for live video calls (Stealth Mode WDA_EXCLUDEFROMCAPTURE)",
+  "main": "main.js",
+  "scripts": {
+    "start": "set ELECTRON_RUN_AS_NODE=&& electron ."
+  },
+  "keywords": [
+    "english",
+    "teleprompter",
+    "talkcue",
+    "electron",
+    "stealth",
+    "video-calls"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^34.0.0"
+  }
+}
