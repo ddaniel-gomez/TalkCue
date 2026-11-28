@@ -106,7 +106,8 @@ body {
   border-radius: 999px;
 }
 
-.stealth-pill {
+.stealth-pill,
+.subs-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -128,11 +129,22 @@ body {
   color: var(--stealth-green);
 }
 
-.stealth-dot {
+.subs-pill.is-active {
+  background: rgba(244, 63, 94, 0.16);
+  border-color: rgba(244, 63, 94, 0.5);
+  color: #fda4af;
+}
+
+.stealth-dot,
+.subs-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: currentColor;
+}
+
+.subs-pill.is-speaking .subs-dot {
+  box-shadow: 0 0 8px #fb7185;
 }
 
 .icon-btn {
@@ -222,6 +234,99 @@ body {
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--text-secondary);
+}
+
+/* Live Subtitles Bar */
+.subtitles-bar {
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(244, 63, 94, 0.28);
+  border-left: 3.5px solid #fb7185;
+  border-radius: 9px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  -webkit-app-region: no-drag;
+}
+
+.subs-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.subs-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.subs-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #64748b;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.subs-pulse.is-speaking {
+  background: #fb7185;
+  box-shadow: 0 0 8px #fb7185;
+}
+
+.subs-title {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  color: #fda4af;
+}
+
+.subs-state-text {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.subs-clear-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: var(--text-secondary);
+  font-size: 10px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.subs-clear-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text-primary);
+}
+
+.subs-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 62px;
+  overflow-y: auto;
+  user-select: text;
+}
+
+.subs-placeholder {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.subs-line-prev {
+  font-size: 12.5px;
+  line-height: 1.32;
+  color: #94a3b8;
+}
+
+.subs-line-latest {
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: #f8fafc;
+  font-weight: 500;
 }
 
 /* Input Bar */

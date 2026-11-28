@@ -2,7 +2,7 @@
 
 **TalkCue** es una mini-app de escritorio flotante para Windows (Electron) diseñada como apoyo en tiempo real para videollamadas en inglés. Convierte notas telegráficas (en español, inglés o mezcladas) en frases naturales listas para leer de un vistazo justo debajo de tu webcam, explicándote el **tiempo verbal** correcto y dándote frases puente para abrir y cerrar tu intervención.
 
-Además, incluye **Modo Stealth** nativo de Windows (`SetWindowDisplayAffinity` / `WDA_EXCLUDEFROMCAPTURE`) para que la ventana sea **100% invisible al compartir pantalla** en Zoom, Microsoft Teams, Google Meet u OBS.
+Además, incluye **Modo Stealth** nativo de Windows (`SetWindowDisplayAffinity` / `WDA_EXCLUDEFROMCAPTURE`) para que la ventana sea **100% invisible al compartir pantalla** en Zoom, Microsoft Teams, Google Meet u OBS, y **Subtítulos en directo por WASAPI Loopback** para captar lo que dice tu interlocutor y usarlo automáticamente como contexto al responder.
 
 ---
 
@@ -10,6 +10,10 @@ Además, incluye **Modo Stealth** nativo de Windows (`SetWindowDisplayAffinity` 
 
 - **Atajo global instantáneo (`Ctrl + Shift + Space`)**: muestra u oculta el HUD flotante desde cualquier aplicación y enfoca directamente el campo de texto.
 - **Modo Stealth (`STEALTH ON`)**: activado por defecto; excluye la ventana de la captura de pantalla del sistema operativo.
+- **Subtítulos en directo (`SUBS ON` / `Alt + S`)**:
+  - Captura el audio del sistema mediante **WASAPI Loopback** nativo (solo oye a tus interlocutores en la call o vídeo, **no** tu micrófono).
+  - Detecta pausas de voz con un `AudioWorklet` VAD en tiempo real y transcribe cada intervención usando tu propia API Key de **Gemini** (`gemini-2.5-flash-lite`) o **Groq Whisper** (`whisper-large-v3-turbo`).
+  - Inyecta automáticamente las últimas frases escuchadas como contexto al pulsar `Enter` para que las sugerencias respondan al hilo exacto de la conversación.
 - **Salida quirúrgica en ~300–500 ms vía streaming SSE**:
   - **Tarjeta 1 (`Tense 1`)**: frase principal con el nombre del tiempo verbal adecuado y los verbos/conectores clave resaltados.
   - **Tarjeta 2 (`Tense 2`)**: alternativa más diplomática o matizada con otro tiempo verbal complementario.
@@ -20,20 +24,23 @@ Además, incluye **Modo Stealth** nativo de Windows (`SetWindowDisplayAffinity` 
   - `Alt + 2` **`[Pushback]`**: fuerza condicionales y *hedging* diplomático.
   - `Alt + 3` **`[Next]`**: fuerza futuros naturales de planificación.
   - `Alt + 4` **`[Clarify]`**: fuerza preguntas de alineación y precisión.
-- **Proveedores LLM gratuitos compatibles**:
-  - **Google Gemini API** (`gemini-2.5-flash-lite` / `gemini-2.5-flash` con `thinkingBudget: 0` para latencia mínima, gratis en Google AI Studio).
-  - **Groq Cloud API** (`llama-3.3-70b-versatile` / `llama-3.1-8b-instant`).
 - **System Tray**: se mantiene discreta en la bandeja del sistema de Windows.
 
 ---
 
-## Instalación y uso
+## Instalación (para usuarios finales)
+
+Descarga o comparte el instalador **`TalkCue Setup 1.0.0.exe`** (generado en `dist/`).
+
+> **Privacidad de API Keys**: ni el repositorio ni el instalador incluyen ninguna API Key. Cada usuario configura su propia clave gratuita en el icono **`⚙`** al abrir la app por primera vez (se guarda localmente en `%APPDATA%\talkcue\talkcue-config.json`).
+
+---
+
+## Desarrollo y generación del instalador
 
 ### Requisitos
-- Windows 10 (2004+) o Windows 11 (para `WDA_EXCLUDEFROMCAPTURE`)
+- Windows 10 (2004+) o Windows 11 (para `WDA_EXCLUDEFROMCAPTURE` y WASAPI Loopback)
 - [Node.js](https://nodejs.org/) v18+
-
-### Arrancar en local
 
 ```bash
 git clone https://github.com/ddaniel-gomez/TalkCue.git
@@ -42,14 +49,13 @@ npm install
 npm start
 ```
 
-También puedes abrirlo con doble clic en **`Iniciar-TalkCue.bat`**.
+Para generar el instalador `.exe` de Windows (NSIS):
 
-### Configuración inicial
-1. Pulsa el icono **`⚙`** arriba a la derecha.
-2. Haz clic en **"Obtener gratis en Google AI Studio ↗"** (o en Groq Console), genera una API Key gratuita y pégala en Ajustes.
-3. Personaliza tu rol profesional (por defecto `a senior product & UX professional`) y pulsa **Guardar**.
+```bash
+npm run build:win
+```
 
-> La configuración y tu API Key se guardan localmente en `%APPDATA%\talkcue\talkcue-config.json` y nunca se suben al repositorio.
+El ejecutable se generará en `dist/TalkCue Setup 1.0.0.exe`.
 
 ---
 
@@ -58,6 +64,7 @@ También puedes abrirlo con doble clic en **`Iniciar-TalkCue.bat`**.
 | Atajo | Acción |
 | --- | --- |
 | `Ctrl + Shift + Space` | Mostrar / ocultar TalkCue y enfocar el input (global) |
+| `Alt + S` | Activar / desactivar subtítulos en directo (WASAPI Loopback) |
 | `Enter` | Generar frases y contexto en streaming |
 | `Alt + 1` .. `Alt + 4` | Añadir/quitar `[Status]`, `[Pushback]`, `[Next]`, `[Clarify]` |
 | `Ctrl + 1` / `Ctrl + 2` / `Ctrl + 3` | Copiar al portapapeles la opción 1, 2 o las frases de contexto |

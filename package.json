@@ -4,7 +4,8 @@
   "description": "Floating real-time English context, verb-tense & pragmatics cue bar for live video calls (Stealth Mode WDA_EXCLUDEFROMCAPTURE)",
   "main": "main.js",
   "scripts": {
-    "start": "set ELECTRON_RUN_AS_NODE=&& electron ."
+    "start": "set ELECTRON_RUN_AS_NODE=&& electron .",
+    "build:win": "electron-builder --win"
   },
   "keywords": [
     "english",
@@ -16,6 +17,41 @@
   ],
   "license": "MIT",
   "devDependencies": {
-    "electron": "^34.0.0"
+    "electron": "^34.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.talkcue.app",
+    "productName": "TalkCue",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer.js",
+      "audio-vad-processor.js",
+      "index.html",
+      "styles.css",
+      "build/icon.ico"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "TalkCue"
+    }
   }
 }

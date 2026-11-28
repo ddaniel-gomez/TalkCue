@@ -4,6 +4,8 @@ const {
   globalShortcut,
   ipcMain,
   screen,
+  session,
+  desktopCapturer,
   Tray,
   Menu,
   nativeImage,
@@ -28,6 +30,7 @@ CRITICAL RULES:
 - NEVER act like a dictionary. Even if the user types only 1 or 2 Spanish words (e.g. "liberación pronto", "retraso api", "duda alcance"), NEVER reply "'X' means 'Y' in English". Always assume they are in a live meeting and want to EXPRESS that idea aloud in full professional sentences.
 - ALL spoken sentences MUST be in natural, idiomatic English. Only the final [Tip] line should be in brief Spanish to explain the tense choice or false-friend trap.
 - Wrap key verb tense structures, phrasal verbs, and connectors in **double asterisks** so the user can scan the grammar skeleton at a glance.
+- If RECENT CONVERSATION CONTEXT (what the other speaker just said) is provided, directly respond to or build upon that exact point—matching their topic, pronouns, and tense continuity—using the user's telegraphic note.
 - If the user includes a tag like [Status], [Pushback], [Next], [Clarify], [past], or [diplomatic], tailor the tenses and surrounding sentences strongly to that intent.
 - Output EXACTLY these 4 lines (no intro, no markdown headers, each starting with the exact tag in brackets):
 
@@ -236,6 +239,7 @@ function createWindow() {
     alwaysOnTop: true,
     hasShadow: false,
     show: false,
+    icon: path.join(__dirname, 'build', 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -277,6 +281,21 @@ function registerGlobalHotkeys() {
 }
 
 app.whenReady().then(() => {
+  // Enable native Windows WASAPI system-audio loopback via getDisplayMedia()
+  // so TalkCue can hear the other call participants without capturing the user's mic.
+  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
+    desktopCapturer
+      .getSources({ types: ['screen'] })
+      .then((sources) => {
+        if (sources.length > 0) {
+          callback({ video: sources[0], audio: 'loopback' });
+        } else {
+          callback({});
+        }
+      })
+      .catch(() => callback({}));
+  });
+
   createWindow();
 
   tray = new Tray(createTrayIcon());

@@ -16,6 +16,7 @@ CRITICAL RULES:
 - NEVER act like a dictionary. Even if the user types only 1 or 2 Spanish words (e.g. "liberación pronto", "retraso api", "duda alcance"), NEVER reply "'X' means 'Y' in English". Always assume they are in a live meeting and want to EXPRESS that idea aloud in full professional sentences.
 - ALL spoken sentences MUST be in natural, idiomatic English. Only the final [Tip] line should be in brief Spanish to explain the tense choice or false-friend trap.
 - Wrap key verb tense structures, phrasal verbs, and connectors in **double asterisks** so the user can scan the grammar skeleton at a glance.
+- If RECENT CONVERSATION CONTEXT (what the other speaker just said) is provided, directly respond to or build upon that exact point—matching their topic, pronouns, and tense continuity—using the user's telegraphic note.
 - If the user includes a tag like [Status], [Pushback], [Next], [Clarify], [past], or [diplomatic], tailor the tenses and surrounding sentences strongly to that intent.
 - Output EXACTLY these 4 lines (no intro, no markdown headers, each starting with the exact tag in brackets):
 
@@ -44,6 +45,22 @@ const copyHintDirectEl = document.getElementById('copy-hint-direct');
 const copyHintNuancedEl = document.getElementById('copy-hint-nuanced');
 const copyHintAroundEl = document.getElementById('copy-hint-around');
 const latencyBadgeEl = document.getElementById('latency-badge');
+
+const subsToggleBtn = document.getElementById('subs-toggle-btn');
+const subsLabelEl = document.getElementById('subs-label');
+const subtitlesBarEl = document.getElementById('subtitles-bar');
+const subsPulseEl = document.getElementById('subs-pulse');
+const subsStateTextEl = document.getElementById('subs-state-text');
+const subsLinesEl = document.getElementById('subs-lines');
+const clearSubsBtn = document.getElementById('clear-subs-btn');
+
+let subsEnabled = false;
+let audioStream = null;
+let audioContext = null;
+let vadNode = null;
+let subtitleHistory = [];
+const utteranceQueue = [];
+let isTranscribing = false;
 
 const stealthToggleBtn = document.getElementById('stealth-toggle-btn');
 const stealthLabelEl = document.getElementById('stealth-label');
@@ -77,12 +94,284 @@ function syncWindowHeight() {
 }
 
 function updateStealthUI(enabled) {
+  stealthToggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
   if (enabled) {
     stealthToggleBtn.classList.add('is-active');
     stealthLabelEl.textContent = 'STEALTH ON';
   } else {
     stealthToggleBtn.classList.remove('is-active');
     stealthLabelEl.textContent = 'STEALTH OFF';
+  }
+}
+
+function renderSubtitles() {
+  subsLinesEl.replaceChildren();
+  if (subtitleHistory.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'subs-placeholder';
+    p.textContent = subsEnabled
+      ? 'Esperando voz de la videollamada (solo captura el audio que escuchas)...'
+      : 'Subtítulos desactivados.';
+    subsLinesEl.appendChild(p);
+    syncWindowHeight();
+    return;
+  }
+
+  const visible = subtitleHistory.slice(-2);
+  visible.forEach((line, idx) => {
+    const p = document.createElement('p');
+    const isLatest = idx === visible.length - 1;
+    p.className = isLatest ? 'subs-line-latest' : 'subs-line-prev';
+    p.textContent = line;
+    subsLinesEl.appendChild(p);
+  });
+  subsLinesEl.scrollTop = subsLinesEl.scrollHeight;
+  syncWindowHeight();
+}
+
+function encodeWav16kMono(float32Samples) {
+  const numSamples = float32Samples.length;
+  const buffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(buffer);
+
+  function writeAscii(offset, str) {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  }
+
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples * 2, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, 16000, true); // Sample rate
+  view.setUint32(28, 16000 * 2, true); // Byte rate
+  view.setUint16(32, 2, true); // Block align
+  view.setUint16(34, 16, true); // Bits per sample
+  writeAscii(36, 'data');
+  view.setUint32(40, numSamples * 2, true);
+
+  let offset = 44;
+  for (let i = 0; i < numSamples; i++) {
+    const clamped = Math.max(-1, Math.min(1, float32Samples[i]));
+    view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+    offset += 2;
+  }
+  return new Uint8Array(buffer);
+}
+
+function uint8ToBase64(bytes) {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function transcribeWithGeminiAudio(wavBytes) {
+  const apiKey = (appConfig.geminiApiKey || '').trim();
+  if (!apiKey) return '';
+  const model = 'gemini-2.5-flash-lite';
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const body = {
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            inlineData: {
+              mimeType: 'audio/wav',
+              data: uint8ToBase64(wavBytes)
+            }
+          },
+          {
+            text: 'Transcribe ONLY the clearly spoken words in this meeting audio verbatim. Ignore silence, clicks, or background noise. If there is no clear speech, output an empty string. Do not translate or explain.'
+          }
+        ]
+      }
+    ],
+    generationConfig: {
+      temperature: 0.0,
+      maxOutputTokens: 120,
+      thinkingConfig: { thinkingBudget: 0 }
+    }
+  };
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  if (!res.ok) return '';
+  const data = await res.json();
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  return parts.map((p) => p.text || '').join('').trim();
+}
+
+async function transcribeWithGroqWhisper(wavBytes) {
+  const apiKey = (appConfig.groqApiKey || '').trim();
+  if (!apiKey) return '';
+
+  const formData = new FormData();
+  formData.append(
+    'file',
+    new Blob([wavBytes], { type: 'audio/wav' }),
+    'utterance.wav'
+  );
+  formData.append('model', 'whisper-large-v3-turbo');
+  formData.append('response_format', 'json');
+  formData.append('prompt', 'Live product, UX, and engineering video call.');
+
+  const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}` },
+    body: formData
+  });
+  if (!res.ok) return '';
+  const data = await res.json();
+  return (data?.text || '').trim();
+}
+
+function cleanTranscript(raw) {
+  const text = (raw || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  // Filter common Whisper/LLM silence artifacts
+  if (/^(\[.*?\]|\(.*?\)|\.{2,}|thank you\.?|thanks for watching\.?)$/i.test(text)) {
+    return '';
+  }
+  return text;
+}
+
+async function processUtteranceQueue() {
+  if (isTranscribing || utteranceQueue.length === 0) return;
+  isTranscribing = true;
+  subsStateTextEl.textContent = 'Transcribiendo...';
+
+  while (utteranceQueue.length > 0 && subsEnabled) {
+    const samples = utteranceQueue.shift();
+    try {
+      const wavBytes = encodeWav16kMono(samples);
+      const raw =
+        appConfig.provider === 'groq'
+          ? await transcribeWithGroqWhisper(wavBytes)
+          : await transcribeWithGeminiAudio(wavBytes);
+      const clean = cleanTranscript(raw);
+      if (clean) {
+        subtitleHistory.push(clean);
+        if (subtitleHistory.length > 4) {
+          subtitleHistory = subtitleHistory.slice(-4);
+        }
+        renderSubtitles();
+      }
+    } catch (_err) {
+      // Non-fatal transcription error; keep listening
+    }
+  }
+
+  isTranscribing = false;
+  if (subsEnabled) {
+    subsStateTextEl.textContent = 'Escuchando...';
+  }
+}
+
+async function startLiveSubtitles() {
+  const activeKey =
+    appConfig.provider === 'groq' ? appConfig.groqApiKey : appConfig.geminiApiKey;
+  if (!activeKey || !activeKey.trim()) {
+    settingsPanelEl.hidden = false;
+    settingsFeedbackEl.textContent = 'Configura tu API Key antes de activar subtítulos';
+    syncWindowHeight();
+    return;
+  }
+
+  try {
+    audioStream = await navigator.mediaDevices.getDisplayMedia({
+      audio: true,
+      video: true
+    });
+    // Drop video track immediately — we only need WASAPI system audio loopback
+    audioStream.getVideoTracks().forEach((t) => t.stop());
+
+    if (audioStream.getAudioTracks().length === 0) {
+      throw new Error('No se detectó pista de audio del sistema.');
+    }
+
+    audioContext = new AudioContext({ sampleRate: 16000 });
+    await audioContext.audioWorklet.addModule('audio-vad-processor.js');
+
+    const source = audioContext.createMediaStreamSource(audioStream);
+    vadNode = new AudioWorkletNode(audioContext, 'vad-processor');
+
+    // Keep audio graph alive silently without echoing loopback back to speakers
+    const silentGain = audioContext.createGain();
+    silentGain.gain.value = 0;
+    source.connect(vadNode);
+    vadNode.connect(silentGain);
+    silentGain.connect(audioContext.destination);
+
+    vadNode.port.onmessage = (event) => {
+      const msg = event.data;
+      if (msg.type === 'vad') {
+        subsPulseEl.classList.toggle('is-speaking', msg.speaking);
+        subsToggleBtn.classList.toggle('is-speaking', msg.speaking);
+        if (!isTranscribing) {
+          subsStateTextEl.textContent = msg.speaking ? 'Detectando voz...' : 'Escuchando...';
+        }
+      } else if (msg.type === 'utterance') {
+        utteranceQueue.push(msg.samples);
+        processUtteranceQueue();
+      }
+    };
+
+    subsEnabled = true;
+    subsToggleBtn.classList.add('is-active');
+    subsToggleBtn.setAttribute('aria-pressed', 'true');
+    subsLabelEl.textContent = 'SUBS ON';
+    subtitlesBarEl.hidden = false;
+    subsStateTextEl.textContent = 'Escuchando...';
+    renderSubtitles();
+  } catch (err) {
+    stopLiveSubtitles();
+    statusBannerEl.hidden = false;
+    outputSectionEl.hidden = false;
+    statusBannerEl.textContent = `No se pudo iniciar audio del sistema: ${err.message}`;
+    syncWindowHeight();
+  }
+}
+
+function stopLiveSubtitles() {
+  subsEnabled = false;
+  utteranceQueue.length = 0;
+  if (vadNode) {
+    vadNode.disconnect();
+    vadNode = null;
+  }
+  if (audioContext) {
+    audioContext.close().catch(() => {});
+    audioContext = null;
+  }
+  if (audioStream) {
+    audioStream.getTracks().forEach((t) => t.stop());
+    audioStream = null;
+  }
+  subsToggleBtn.classList.remove('is-active', 'is-speaking');
+  subsToggleBtn.setAttribute('aria-pressed', 'false');
+  subsLabelEl.textContent = 'SUBS OFF';
+  subsPulseEl.classList.remove('is-speaking');
+  subtitlesBarEl.hidden = true;
+  syncWindowHeight();
+}
+
+function toggleLiveSubtitles() {
+  if (subsEnabled) {
+    stopLiveSubtitles();
+  } else {
+    startLiveSubtitles();
   }
 }
 
@@ -402,7 +691,10 @@ async function runPrompt(rawInput) {
 
   const startTime = performance.now();
   const systemInstruction = buildSystemPrompt();
-  const formattedUserPrompt = `LIVE MEETING NOTE: "${promptText}"\nTransform this into spoken English sentences with the right verb tenses, surrounding lead-in/follow-up phrases, and a 1-line Spanish grammar/context tip.`;
+  const recentSubs = subtitleHistory.slice(-3).join(' ');
+  const formattedUserPrompt = recentSubs
+    ? `RECENT CONVERSATION CONTEXT (what the other speaker just said):\n"${recentSubs}"\n\nMY TELEGRAPHIC NOTE TO RESPOND:\n"${promptText}"\nTransform my note into spoken English sentences directly answering or continuing the context above, with the right verb tenses, surrounding lead-in/follow-up phrases, and a 1-line Spanish grammar/context tip.`
+    : `LIVE MEETING NOTE: "${promptText}"\nTransform this into spoken English sentences with the right verb tenses, surrounding lead-in/follow-up phrases, and a 1-line Spanish grammar/context tip.`;
 
   try {
     const onFirstToken = () => {
@@ -493,6 +785,17 @@ stealthToggleBtn.addEventListener('click', async () => {
   updateStealthUI(Boolean(appConfig.stealthMode));
 });
 
+subsToggleBtn.addEventListener('click', () => {
+  toggleLiveSubtitles();
+  inputEl.focus();
+});
+
+clearSubsBtn.addEventListener('click', () => {
+  subtitleHistory = [];
+  renderSubtitles();
+  inputEl.focus();
+});
+
 recenterBtn.addEventListener('click', () => {
   window.talkcue.recenterWindow();
   inputEl.focus();
@@ -564,6 +867,9 @@ window.addEventListener('keydown', (e) => {
     } else if (e.key === '4') {
       e.preventDefault();
       toggleContextTag('[Clarify]');
+    } else if (e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      toggleLiveSubtitles();
     }
   } else if ((e.ctrlKey || e.metaKey) && !e.altKey) {
     if (e.key === '1' && currentDirectPlain) {

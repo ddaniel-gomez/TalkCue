@@ -22,8 +22,20 @@
 
         <button
           type="button"
+          id="subs-toggle-btn"
+          class="subs-pill"
+          aria-pressed="false"
+          title="Subtítulos en directo del audio del sistema (WASAPI Loopback · Alt+S). Solo escucha a tu interlocutor, no tu micrófono."
+        >
+          <span class="subs-dot"></span>
+          <span id="subs-label">SUBS OFF</span>
+        </button>
+
+        <button
+          type="button"
           id="stealth-toggle-btn"
           class="stealth-pill is-active"
+          aria-pressed="true"
           title="Modo Stealth (WDA_EXCLUDEFROMCAPTURE): 100% invisible al compartir pantalla en Zoom, Teams o Meet"
         >
           <span class="stealth-dot"></span>
@@ -126,6 +138,28 @@
         <span>[diplomatic]</span>
       </button>
     </nav>
+
+    <!-- Live System-Audio Subtitles (WASAPI Loopback) -->
+    <section id="subtitles-bar" class="subtitles-bar" aria-live="polite" hidden>
+      <div class="subs-header">
+        <div class="subs-status">
+          <span id="subs-pulse" class="subs-pulse"></span>
+          <span class="subs-title">LIVE SUBS · AUDIO DEL SISTEMA</span>
+          <span id="subs-state-text" class="subs-state-text">Escuchando...</span>
+        </div>
+        <button
+          type="button"
+          id="clear-subs-btn"
+          class="subs-clear-btn"
+          title="Limpiar historial de subtítulos usado como contexto"
+        >
+          Limpiar
+        </button>
+      </div>
+      <div id="subs-lines" class="subs-lines" lang="en">
+        <p class="subs-placeholder">Esperando voz de la videollamada (solo captura el audio que escuchas)...</p>
+      </div>
+    </section>
 
     <!-- Telegraphic Input Bar -->
     <form id="prompt-form" class="input-row" autocomplete="off">
