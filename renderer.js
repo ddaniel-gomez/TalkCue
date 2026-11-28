@@ -87,6 +87,7 @@ const roleInputEl = document.getElementById('role-input');
 const tempInputEl = document.getElementById('temp-input');
 const getGeminiKeyBtn = document.getElementById('get-gemini-key-btn');
 const getGroqKeyBtn = document.getElementById('get-groq-key-btn');
+const refreshGroqModelsBtn = document.getElementById('refresh-groq-models-btn');
 const saveSettingsBtn = document.getElementById('save-settings-btn');
 const cancelSettingsBtn = document.getElementById('cancel-settings-btn');
 const settingsFeedbackEl = document.getElementById('settings-feedback');
@@ -265,21 +266,28 @@ async function transcribeWithGroqWhisper(wavBytes) {
   const apiKey = (appConfig.groqApiKey || '').trim();
   if (!apiKey) return '';
 
-  const formData = new FormData();
-  formData.append(
-    'file',
-    new Blob([wavBytes], { type: 'audio/wav' }),
-    'utterance.wav'
-  );
-  formData.append('model', 'whisper-large-v3-turbo');
-  formData.append('response_format', 'json');
-  formData.append('prompt', 'Live product, UX, and engineering video call.');
+  const sendWhisper = async (modelId) => {
+    const formData = new FormData();
+    formData.append(
+      'file',
+      new Blob([wavBytes], { type: 'audio/wav' }),
+      'utterance.wav'
+    );
+    formData.append('model', modelId);
+    formData.append('response_format', 'json');
+    formData.append('prompt', 'Live personal and work video call.');
 
-  const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}` },
-    body: formData
-  });
+    return fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: formData
+    });
+  };
+
+  let res = await sendWhisper('whisper-large-v3-turbo');
+  if (res.status === 404) {
+    res = await sendWhisper('whisper-large-v3');
+  }
   if (!res.ok) {
     throw new Error(`Groq ${res.status}`);
   }
@@ -483,7 +491,87 @@ function updateProviderVisibility() {
   const isGroq = providerSelectEl.value === 'groq';
   geminiSettingsEl.hidden = isGroq;
   groqSettingsEl.hidden = !isGroq;
+  if (isGroq && groqKeyInputEl.value.trim()) {
+    refreshGroqModelsDropdown(groqKeyInputEl.value.trim(), false);
+  }
   syncWindowHeight();
+}
+
+const GROQ_PREFERRED_ORDER = [
+  'llama-3.3-70b-versatile',
+  'meta-llama/llama-4-maverick-17b-128e-instruct',
+  'meta-llama/llama-4-scout-17b-16e-instruct',
+  'openai/gpt-oss-120b',
+  'qwen/qwen3-32b',
+  'llama-3.1-8b-instant',
+  'openai/gpt-oss-20b'
+];
+
+async function fetchAvailableGroqChatModels(apiKey) {
+  const res = await fetch('https://api.groq.com/openai/v1/models', {
+    headers: { Authorization: `Bearer ${apiKey}` }
+  });
+  if (!res.ok) {
+    throw new Error(`Error Groq (${res.status}) al listar modelos`);
+  }
+  const data = await res.json();
+  const rawList = Array.isArray(data?.data) ? data.data : [];
+  const chatModels = rawList
+    .filter((m) => m && m.id && m.active !== false)
+    .map((m) => m.id)
+    .filter(
+      (id) => !/whisper|guard|playai|tts|orpheus|safeguard|allam/i.test(id)
+    );
+
+  chatModels.sort((a, b) => {
+    const idxA = GROQ_PREFERRED_ORDER.indexOf(a);
+    const idxB = GROQ_PREFERRED_ORDER.indexOf(b);
+    if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+    if (idxA !== -1) return -1;
+    if (idxB !== -1) return 1;
+    return a.localeCompare(b);
+  });
+
+  return chatModels;
+}
+
+async function refreshGroqModelsDropdown(apiKey, showFeedback = true) {
+  if (!apiKey) return;
+  try {
+    if (showFeedback) {
+      settingsFeedbackEl.textContent = 'Buscando modelos activos en Groq...';
+    }
+    const models = await fetchAvailableGroqChatModels(apiKey);
+    if (models.length === 0) {
+      if (showFeedback) {
+        settingsFeedbackEl.textContent = 'No se encontraron modelos de chat activos en tu cuenta Groq.';
+      }
+      return;
+    }
+
+    const prevValue = groqModelSelectEl.value || appConfig?.groqModel;
+    groqModelSelectEl.replaceChildren();
+    for (const modelId of models) {
+      const opt = document.createElement('option');
+      opt.value = modelId;
+      opt.textContent = modelId;
+      groqModelSelectEl.appendChild(opt);
+    }
+
+    if (prevValue && models.includes(prevValue)) {
+      groqModelSelectEl.value = prevValue;
+    } else {
+      groqModelSelectEl.value = models[0];
+    }
+
+    if (showFeedback) {
+      settingsFeedbackEl.textContent = `✓ ${models.length} modelos cargados`;
+    }
+  } catch (err) {
+    if (showFeedback) {
+      settingsFeedbackEl.textContent = err.message;
+    }
+  }
 }
 
 function buildSystemPrompt() {
@@ -687,25 +775,40 @@ async function streamGroq(userPrompt, systemInstruction, signal, onChunk, onFirs
     throw new Error('Configura tu Groq API Key gratuita en Ajustes (⚙).');
   }
 
-  const model = appConfig.groqModel || 'llama-3.3-70b-versatile';
-  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`
-    },
-    body: JSON.stringify({
-      model,
-      temperature: Number(appConfig.temperature ?? 0.25),
-      max_tokens: 360,
-      stream: true,
-      messages: [
-        { role: 'system', content: systemInstruction },
-        { role: 'user', content: userPrompt }
-      ]
-    }),
-    signal
-  });
+  const doRequest = (modelId) =>
+    fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`
+      },
+      body: JSON.stringify({
+        model: modelId,
+        temperature: Number(appConfig.temperature ?? 0.25),
+        max_tokens: 360,
+        stream: true,
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: userPrompt }
+        ]
+      }),
+      signal
+    });
+
+  let model = appConfig.groqModel || 'llama-3.3-70b-versatile';
+  let response = await doRequest(model);
+
+  // If the configured model isn't enabled on this Groq key/org, auto-discover an active one and retry
+  if (response.status === 404) {
+    const available = await fetchAvailableGroqChatModels(apiKey).catch(() => []);
+    const fallback = available.find((m) => m !== model);
+    if (fallback) {
+      model = fallback;
+      appConfig = await window.talkcue.saveConfig({ groqModel: fallback });
+      refreshGroqModelsDropdown(apiKey, false);
+      response = await doRequest(fallback);
+    }
+  }
 
   if (!response.ok) {
     const errText = await response.text();
@@ -917,6 +1020,15 @@ getGeminiKeyBtn.addEventListener('click', () => {
 
 getGroqKeyBtn.addEventListener('click', () => {
   window.talkcue.openExternal('https://console.groq.com/keys');
+});
+
+refreshGroqModelsBtn.addEventListener('click', () => {
+  refreshGroqModelsDropdown(groqKeyInputEl.value.trim(), true);
+});
+
+groqKeyInputEl.addEventListener('change', () => {
+  const key = groqKeyInputEl.value.trim();
+  if (key) refreshGroqModelsDropdown(key, true);
 });
 
 saveSettingsBtn.addEventListener('click', async () => {
